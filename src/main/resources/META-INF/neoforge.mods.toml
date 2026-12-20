@@ -1,0 +1,33 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="${mod_name}"
+authors="Ishawakiii"
+description='''Journal du royaume Citizen : les entreprises « journal » écrivent leurs articles (titre, textes, images, interviews), les publient en jeu et sur Discord. Chaque réaction Discord rapporte des écus au journal.'''
+# Pas d'objet ni de bloc : un joueur sans le mod (console) peut se connecter, il lit le journal sur Discord
+displayTest="IGNORE_ALL_VERSION"
+
+[[dependencies.${mod_id}]]
+modId="neoforge"
+type="required"
+versionRange="[${neo_version},)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="minecraft"
+type="required"
+versionRange="[${minecraft_version}]"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="citizeneconomy"
+type="optional"
+versionRange="[0,)"
+ordering="AFTER"
+side="BOTH"
