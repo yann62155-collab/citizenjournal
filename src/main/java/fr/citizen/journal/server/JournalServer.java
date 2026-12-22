@@ -32,7 +32,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 
 /**
  * Cote serveur du journal. Toutes les donnees sont manipulees sur un seul fil (worker) ; Discord a son propre fil.
@@ -272,7 +275,7 @@ public final class JournalServer {
                 if (!canPublish(p, j)) throw new Refus("Seuls le patron et le gérant du journal publient (proposez l'article).", editor(p, a, j, null));
                 if (in.has("article")) apply(a, in.getAsJsonObject("article"), p);
                 checkComplete(a, p);
-                publish(p, a);
+                publish(p.getGameProfile().getName(), p.getUUID(), a);
                 return redaction(p, a.companyId, "Article publié" + (DiscordPublisher.checkReady() == null ? " ; envoi sur Discord en cours…" : " en jeu (Discord : " + DiscordPublisher.checkReady() + ")."));
             }
             case "retour_brouillon" -> {
@@ -296,18 +299,17 @@ public final class JournalServer {
         }
     }
 
-    private static void publish(ServerPlayer p, Article a) {
+    private static void publish(String publisherName, UUID publisher, Article a) {
         long now = System.currentTimeMillis();
         a.status = Article.PUBLIE;
         a.publishedAt = now;
         a.updatedAt = now;
-        a.publishedBy = p.getGameProfile().getName();
+        a.publishedBy = publisherName;
         a.discordError = "";
         store.save();
         if (JournalConfig.get().annonceEnJeu) announce(a);
         if (DiscordPublisher.checkReady() != null) { a.discordError = DiscordPublisher.checkReady(); store.save(); return; }
         long id = a.id;
-        UUID publisher = p.getUUID();
         Article snapshot = GSON.fromJson(GSON.toJson(a), Article.class);
         discord.execute(() -> {
             String[] res = null;
@@ -355,10 +357,96 @@ public final class JournalServer {
 
     static void tell(UUID player, Component msg) {
         MinecraftServer s = server;
-        if (s == null) return;
+        if (s == null || player == null) return;
         s.execute(() -> {
             ServerPlayer sp = s.getPlayerList().getPlayer(player);
             if (sp != null) sp.sendSystemMessage(msg);
+        });
+    }
+
+    // ================================================================== panneau web de Citizen Economy
+
+    private static <T> T sync(Supplier<T> job) {
+        ExecutorService w = worker;
+        if (w == null) throw new IllegalStateException("Le journal n'est pas démarré.");
+        try {
+            return w.submit(() -> {
+                if (store == null) throw new IllegalStateException("Le journal n'est pas démarré.");
+                return job.get();
+            }).get(10, TimeUnit.SECONDS);
+        } catch (ExecutionException e) {
+            Throwable c = e.getCause() == null ? e : e.getCause();
+            throw c instanceof RuntimeException r ? r : new IllegalStateException(c.toString(), c);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Journal interrompu.");
+        } catch (TimeoutException e) {
+            throw new IllegalStateException("Le journal ne répond pas.");
+        }
+    }
+
+    /** Articles d'un journal : id, titre, rubrique, statut, auteur, modifié, publié, réactions, écus gagnés, erreur Discord. */
+    public static List<String[]> webArticles(long companyId) {
+        return sync(() -> {
+            List<String[]> out = new ArrayList<>();
+            for (Article a : store.ofCompany(companyId))
+                out.add(new String[]{Long.toString(a.id), a.title, a.category, a.status, a.authorName, Long.toString(a.updatedAt),
+                        Long.toString(a.publishedAt), Integer.toString(a.reactions), Long.toString(a.earned), a.discordError});
+            return out;
+        });
+    }
+
+    /**
+     * Contenu d'un article du journal. Première ligne : titre, sous-titre, rubrique, auteur, statut ;
+     * puis un bloc par ligne : type, texte (ou légende / question), personne interviewée, réponse.
+     */
+    public static List<String[]> webArticle(long companyId, long articleId) {
+        return sync(() -> {
+            Article a = store.get(articleId);
+            if (a == null || a.companyId != companyId) throw new IllegalStateException("Article introuvable.");
+            List<String[]> out = new ArrayList<>();
+            out.add(new String[]{a.title, a.subtitle, a.category, a.authorName, a.status});
+            for (Article.Block b : a.blocks) out.add(new String[]{b.type, b.text, b.who, b.answer});
+            return out;
+        });
+    }
+
+    /**
+     * Publier, remettre en brouillon ou supprimer un article depuis le panneau web.
+     * L'appartenance au journal est vérifiée par Citizen Economy ; manager = patron, gérant ou Conseil.
+     * @return le message à afficher
+     */
+    public static String webAction(long companyId, long articleId, String action, String byName, UUID by, boolean manager) {
+        return sync(() -> {
+            Article a = store.get(articleId);
+            if (a == null || a.companyId != companyId) throw new IllegalStateException("Article introuvable.");
+            boolean published = Article.PUBLIE.equals(a.status);
+            switch (action) {
+                case "publier" -> {
+                    if (published) throw new IllegalStateException("Cet article est déjà publié.");
+                    if (!manager && !JournalConfig.get().publicationParEmployes)
+                        throw new IllegalStateException("Seuls le patron et le gérant du journal publient.");
+                    boolean content = false;
+                    for (Article.Block b : a.blocks) if (!b.text.isBlank() || !b.answer.isBlank() || !b.image.isBlank()) content = true;
+                    if (a.title.isBlank() || !content) throw new IllegalStateException("L'article n'est pas terminé (titre ou contenu manquant).");
+                    publish(byName, by, a);
+                    return "« " + a.title + " » est publié" + (DiscordPublisher.checkReady() == null ? " ; envoi sur Discord en cours." : " en jeu (Discord : " + DiscordPublisher.checkReady() + ").");
+                }
+                case "brouillon" -> {
+                    if (published) throw new IllegalStateException("Un article publié ne revient pas en brouillon (supprimez-le).");
+                    a.status = Article.BROUILLON;
+                    a.updatedAt = System.currentTimeMillis();
+                    store.save();
+                    return "« " + a.title + " » est revenu en brouillon.";
+                }
+                case "supprimer" -> {
+                    boolean mine = by != null && a.authorId.equals(by.toString());
+                    if (published ? !manager : !(manager || mine)) throw new IllegalStateException("Vous ne pouvez pas supprimer cet article.");
+                    delete(a);
+                    return "Article supprimé" + (a.discordMessageId.isBlank() ? "." : " (et retiré de Discord).");
+                }
+                default -> throw new IllegalStateException("Action inconnue.");
+            }
         });
     }
 
