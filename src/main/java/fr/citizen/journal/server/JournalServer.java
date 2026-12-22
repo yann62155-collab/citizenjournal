@@ -528,7 +528,7 @@ public final class JournalServer {
     /** Image envoyée depuis le panneau web pour un bloc image (PNG ou JPG, réécrite en PNG). @return le message à afficher */
     public static String webImage(long companyId, long articleId, int index, byte[] raw) {
         if (raw == null || raw.length == 0) throw new IllegalStateException("Aucune image reçue.");
-        if (raw.length > Limits.IMAGE_MAX_BYTES + 512 * 1024) throw new IllegalStateException("Image trop lourde.");
+        if (raw.length > 10 * 1024 * 1024) throw new IllegalStateException("Image trop lourde (10 Mo au maximum).");
         return sync(() -> {
             Article a = webEditable(companyId, articleId);
             Article.Block b = a.blocks.get(webIndex(a, Integer.toString(index)));
