@@ -203,6 +203,7 @@ final class EditorScreen extends BaseScreen {
         o.addProperty("id", article.id);
         JsonObject a = GSON.toJsonTree(article).getAsJsonObject();
         a.remove("rewardedUsers");
+        a.remove("readers");
         o.add("article", a);
         return o;
     }

@@ -27,6 +27,9 @@ public class JournalConfig {
     public String _aide_ecusParReaction = "Écus versés sur le compte pro du journal pour chaque membre Discord qui réagit à l'article (une seule fois par membre et par article).";
     public long ecusParReaction = 100;
 
+    public String _aide_ecusParLecture = "Écus versés sur le compte pro du journal quand un joueur ouvre un de ses articles en jeu (une seule fois par joueur et par article ; les membres du journal ne comptent pas). 0 = désactivé.";
+    public long ecusParLecture = 25;
+
     public String _aide_plafondEcusParArticle = "Maximum d'écus gagnés par un article (0 = pas de plafond).";
     public long plafondEcusParArticle = 0;
 
@@ -79,6 +82,7 @@ public class JournalConfig {
 
     private void clamp() {
         if (ecusParReaction < 0) ecusParReaction = 0;
+        if (ecusParLecture < 0) ecusParLecture = 0;
         if (plafondEcusParArticle < 0) plafondEcusParArticle = 0;
         if (joursSuiviReactions < 0) joursSuiviReactions = 0;
         if (intervalleVerificationSecondes < 60) intervalleVerificationSecondes = 60;

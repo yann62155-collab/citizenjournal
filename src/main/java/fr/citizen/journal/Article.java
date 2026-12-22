@@ -32,6 +32,10 @@ public class Article {
     public long earned;
     public int reactions;
 
+    // lectures en jeu
+    public Set<String> readers = new LinkedHashSet<>();
+    public long readEarned;
+
     public static class Block {
         public String type = Limits.TEXTE;
         /** texte du paragraphe, legende de l'image ou question de l'interview */

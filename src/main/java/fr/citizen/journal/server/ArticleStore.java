@@ -48,6 +48,7 @@ public final class ArticleStore {
                 if (a == null) continue;
                 if (a.blocks == null) a.blocks = new ArrayList<>();
                 if (a.rewardedUsers == null) a.rewardedUsers = new java.util.LinkedHashSet<>();
+                if (a.readers == null) a.readers = new java.util.LinkedHashSet<>();
                 byId.put(a.id, a);
                 nextId = Math.max(nextId, a.id + 1);
             }

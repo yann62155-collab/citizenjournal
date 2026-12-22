@@ -231,6 +231,7 @@ public final class JournalServer {
                 if (a == null) throw new Refus("Article introuvable.");
                 boolean canSee = Article.PUBLIE.equals(a.status) || member(p, a.companyId) != null;
                 if (!canSee) throw new Refus("Cet article n'est pas publié.");
+                rewardRead(p, a);
                 JsonObject o = screen("article");
                 o.add("article", full(a));
                 o.addProperty("back", in.has("back") ? str(in, "back") : "kiosque");
@@ -332,6 +333,23 @@ public final class JournalServer {
                         : Component.literal("⚜ Discord a refusé « " + cur.title + " » : " + ferr).withStyle(ChatFormatting.RED));
             });
         });
+    }
+
+    /** Lecture en jeu d'un article publie : ecusParLecture pour le journal, une fois par joueur (hors membres du journal). */
+    private static void rewardRead(ServerPlayer p, Article a) {
+        long amount = JournalConfig.get().ecusParLecture;
+        String uid = p.getUUID().toString();
+        if (amount <= 0 || !Article.PUBLIE.equals(a.status) || a.readers.contains(uid) || !EconomyBridge.available()) return;
+        if (uid.equals(a.authorId) || member(p, a.companyId) != null) return; // pas de gain sur ses propres articles
+        try {
+            boolean fresh = EconomyBridge.credit(a.companyId, amount, "lecture:" + a.id + ":" + uid,
+                    "Journal : lecture en jeu de « " + a.title + " »");
+            a.readers.add(uid);
+            if (fresh) a.readEarned += amount;
+            store.save();
+        } catch (RuntimeException e) {
+            CitizenJournal.LOGGER.warn("[CitizenJournal] versement de lecture impossible pour l'article {} : {}", a.id, e.getMessage());
+        }
     }
 
     private static void delete(Article a) {
@@ -728,6 +746,8 @@ public final class JournalServer {
             s.addProperty("updated", a.updatedAt);
             s.addProperty("earned", a.earned);
             s.addProperty("reactions", a.reactions);
+            s.addProperty("reads", a.readers.size());
+            s.addProperty("readEarned", a.readEarned);
             s.addProperty("discord", !a.discordMessageId.isBlank());
             s.addProperty("discordError", a.discordError);
             arr.add(s);
@@ -735,6 +755,7 @@ public final class JournalServer {
         o.add("articles", arr);
         o.add("journals", journalsJson(journals(p)));
         o.addProperty("ecus", JournalConfig.get().ecusParReaction);
+        o.addProperty("ecusLecture", JournalConfig.get().ecusParLecture);
         if (msg != null) { o.addProperty("msg", msg); o.addProperty("kind", "ok"); }
         return o;
     }
@@ -779,6 +800,7 @@ public final class JournalServer {
     private static JsonObject full(Article a) {
         JsonObject o = GSON.toJsonTree(a).getAsJsonObject();
         o.remove("rewardedUsers");
+        o.remove("readers");
         return o;
     }
 

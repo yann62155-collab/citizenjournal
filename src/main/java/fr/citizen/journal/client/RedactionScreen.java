@@ -52,7 +52,7 @@ final class RedactionScreen extends BaseScreen {
         g.pose().popPose();
         long ecus = data.has("ecus") ? data.get("ecus").getAsLong() : 0;
         g.drawCenteredString(font, (canPublish ? "Vous pouvez publier." : "Vous proposez vos articles, le patron ou le gérant les publie.")
-                + "  Chaque réaction Discord : +" + ecus + " écus pour le journal.", width / 2, 32, Theme.GOLD);
+                + "  Réaction Discord : +" + ecus + " écus, lecture en jeu : +" + (data.has("ecusLecture") ? data.get("ecusLecture").getAsLong() : 0) + " écus.", width / 2, 32, Theme.GOLD);
         Theme.rule(g, x1, x2, 46, Theme.GOLD_DARK);
 
         int rowH = 40;
@@ -83,7 +83,10 @@ final class RedactionScreen extends BaseScreen {
         g.drawString(font, Theme.clip(font, title.isBlank() ? "(sans titre)" : title, x2 - x1 - 230), x1 + 72, y + 5, Theme.INK, false);
         String info = KioskScreen.str(a, "author") + " · modifié le " + date(a.get("updated").getAsLong());
         if ("PUBLIE".equals(status)) {
-            info = KioskScreen.str(a, "author") + " · " + a.get("reactions").getAsInt() + " réaction(s) · +" + a.get("earned").getAsLong() + " écus";
+            int reads = a.has("reads") ? a.get("reads").getAsInt() : 0;
+            long readEarned = a.has("readEarned") ? a.get("readEarned").getAsLong() : 0;
+            info = KioskScreen.str(a, "author") + " · " + a.get("reactions").getAsInt() + " réaction(s), " + reads + " lecture(s) · +"
+                    + (a.get("earned").getAsLong() + readEarned) + " écus";
             String err = KioskScreen.str(a, "discordError");
             if (!err.isBlank()) info += " · Discord : " + err;
             else if (!a.get("discord").getAsBoolean()) info += " · envoi Discord…";
