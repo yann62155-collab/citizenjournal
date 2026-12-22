@@ -398,7 +398,7 @@ public final class JournalServer {
 
     /**
      * Contenu d'un article du journal. Première ligne : titre, sous-titre, rubrique, auteur, statut ;
-     * puis un bloc par ligne : type, texte (ou légende / question), personne interviewée, réponse.
+     * puis un bloc par ligne : type, texte (ou légende / question), personne interviewée, réponse, image.
      */
     public static List<String[]> webArticle(long companyId, long articleId) {
         return sync(() -> {
@@ -406,8 +406,154 @@ public final class JournalServer {
             if (a == null || a.companyId != companyId) throw new IllegalStateException("Article introuvable.");
             List<String[]> out = new ArrayList<>();
             out.add(new String[]{a.title, a.subtitle, a.category, a.authorName, a.status});
-            for (Article.Block b : a.blocks) out.add(new String[]{b.type, b.text, b.who, b.answer});
+            for (Article.Block b : a.blocks) out.add(new String[]{b.type, b.text, b.who, b.answer, b.image});
             return out;
+        });
+    }
+
+    /** Nouvel article (brouillon) écrit depuis le panneau web. @return son identifiant */
+    public static long webCreate(long companyId, String companyName, String authorName, UUID author) {
+        return sync(() -> {
+            Article a = store.create();
+            a.companyId = companyId;
+            a.companyName = companyName == null ? "" : companyName;
+            a.authorId = author == null ? "" : author.toString();
+            a.authorName = authorName == null ? "" : authorName;
+            a.blocks.add(new Article.Block(Limits.TEXTE));
+            store.save();
+            return a.id;
+        });
+    }
+
+    private static Article webEditable(long companyId, long articleId) {
+        Article a = store.get(articleId);
+        if (a == null || a.companyId != companyId) throw new IllegalStateException("Article introuvable.");
+        if (Article.PUBLIE.equals(a.status)) throw new IllegalStateException("Un article publié ne se modifie plus (supprimez-le puis republiez).");
+        return a;
+    }
+
+    private static int webIndex(Article a, String raw) {
+        int i;
+        try { i = Integer.parseInt(raw == null ? "" : raw.trim()); } catch (NumberFormatException e) { throw new IllegalStateException("Bloc introuvable."); }
+        if (i < 0 || i >= a.blocks.size()) throw new IllegalStateException("Bloc introuvable.");
+        return i;
+    }
+
+    private static int totalChars(Article a) {
+        int n = a.title.length() + a.subtitle.length();
+        for (Article.Block b : a.blocks) n += b.text.length() + b.answer.length() + b.who.length();
+        return n;
+    }
+
+    private static String limited(String raw, int max, String what) {
+        String v = raw == null ? "" : raw.replace("\r", "").replace("§", "").strip();
+        if (v.length() > max) throw new IllegalStateException(what + " : " + max + " caractères au maximum.");
+        return v;
+    }
+
+    /**
+     * Modification d'un article depuis le panneau web. op : meta (titre, sous_titre, rubrique), ajouter (type),
+     * bloc (index, texte, qui, reponse), monter / descendre / retirer (index), proposer.
+     * @return le message à afficher
+     */
+    public static String webEdit(long companyId, long articleId, String op, Map<String, String> in) {
+        return sync(() -> {
+            Article a = webEditable(companyId, articleId);
+            String msg;
+            switch (op) {
+                case "meta" -> {
+                    String cat = in.getOrDefault("rubrique", "").strip();
+                    if (!cat.isEmpty() && !Limits.CATEGORIES.contains(cat))
+                        throw new IllegalStateException("Rubrique inconnue. Au choix : " + String.join(", ", Limits.CATEGORIES) + ".");
+                    String oldTitle = a.title, oldSub = a.subtitle;
+                    a.title = limited(in.get("titre"), Limits.TITLE, "Titre");
+                    a.subtitle = limited(in.get("sous_titre"), Limits.SUBTITLE, "Sous-titre");
+                    if (totalChars(a) > Limits.TOTAL_CHARS) { a.title = oldTitle; a.subtitle = oldSub; throw new IllegalStateException("Article trop long."); }
+                    if (!cat.isEmpty()) a.category = cat;
+                    msg = "Titre et rubrique enregistrés.";
+                }
+                case "ajouter" -> {
+                    String type = in.getOrDefault("type", Limits.TEXTE);
+                    if (!type.equals(Limits.TEXTE) && !type.equals(Limits.IMAGE) && !type.equals(Limits.INTERVIEW)) throw new IllegalStateException("Type de bloc inconnu.");
+                    if (a.blocks.size() >= Limits.MAX_BLOCKS) throw new IllegalStateException(Limits.MAX_BLOCKS + " blocs au maximum par article.");
+                    a.blocks.add(new Article.Block(type));
+                    msg = "Bloc ajouté.";
+                }
+                case "bloc" -> {
+                    Article.Block b = a.blocks.get(webIndex(a, in.get("index")));
+                    String oldText = b.text, oldWho = b.who, oldAnswer = b.answer;
+                    switch (b.type) {
+                        case Limits.IMAGE -> b.text = limited(in.get("texte"), Limits.CAPTION, "Légende");
+                        case Limits.INTERVIEW -> {
+                            b.text = limited(in.get("texte"), Limits.QUESTION, "Question");
+                            b.who = limited(in.get("qui"), Limits.WHO, "Personne interviewée");
+                            b.answer = limited(in.get("reponse"), Limits.PARAGRAPH, "Réponse");
+                        }
+                        default -> b.text = limited(in.get("texte"), Limits.PARAGRAPH, "Paragraphe");
+                    }
+                    if (totalChars(a) > Limits.TOTAL_CHARS) {
+                        b.text = oldText; b.who = oldWho; b.answer = oldAnswer;
+                        throw new IllegalStateException("Article trop long (" + Limits.TOTAL_CHARS + " caractères au total).");
+                    }
+                    msg = "Bloc enregistré.";
+                }
+                case "monter", "descendre" -> {
+                    int i = webIndex(a, in.get("index"));
+                    int j = op.equals("monter") ? i - 1 : i + 1;
+                    if (j < 0 || j >= a.blocks.size()) return "Le bloc est déjà au bout.";
+                    a.blocks.add(j, a.blocks.remove(i));
+                    msg = "Bloc déplacé.";
+                }
+                case "retirer" -> {
+                    Article.Block b = a.blocks.remove(webIndex(a, in.get("index")));
+                    if (Limits.isImageId(b.image) && !store.imageUsed(b.image)) images.delete(b.image);
+                    msg = "Bloc supprimé.";
+                }
+                case "proposer" -> {
+                    boolean content = false;
+                    for (Article.Block b : a.blocks) if (!b.text.isBlank() || !b.answer.isBlank() || !b.image.isBlank()) content = true;
+                    if (a.title.isBlank()) throw new IllegalStateException("Donnez un titre à l'article.");
+                    if (!content) throw new IllegalStateException("L'article est vide.");
+                    a.status = Article.PROPOSE;
+                    msg = "Article proposé : le patron ou le gérant du journal peut maintenant le publier.";
+                }
+                default -> throw new IllegalStateException("Action inconnue.");
+            }
+            a.updatedAt = System.currentTimeMillis();
+            store.save();
+            return msg;
+        });
+    }
+
+    /** Image envoyée depuis le panneau web pour un bloc image (PNG ou JPG, réécrite en PNG). @return le message à afficher */
+    public static String webImage(long companyId, long articleId, int index, byte[] raw) {
+        if (raw == null || raw.length == 0) throw new IllegalStateException("Aucune image reçue.");
+        if (raw.length > Limits.IMAGE_MAX_BYTES + 512 * 1024) throw new IllegalStateException("Image trop lourde.");
+        return sync(() -> {
+            Article a = webEditable(companyId, articleId);
+            Article.Block b = a.blocks.get(webIndex(a, Integer.toString(index)));
+            if (!Limits.IMAGE.equals(b.type)) throw new IllegalStateException("Ce bloc n'est pas une image.");
+            String id;
+            try { id = images.store(raw); }
+            catch (IllegalArgumentException e) { throw new IllegalStateException(e.getMessage()); }
+            catch (java.io.IOException e) { throw new IllegalStateException("Impossible d'enregistrer l'image."); }
+            String old = b.image;
+            b.image = id;
+            a.updatedAt = System.currentTimeMillis();
+            store.save();
+            if (Limits.isImageId(old) && !store.imageUsed(old)) images.delete(old);
+            return "Image enregistrée.";
+        });
+    }
+
+    /** Image (PNG) d'un article du journal, ou null si elle n'appartient pas à ce journal. */
+    public static byte[] webImageData(long companyId, String imageId) {
+        if (!Limits.isImageId(imageId)) return null;
+        return sync(() -> {
+            boolean ours = false;
+            for (Article a : store.ofCompany(companyId)) if (a.images().contains(imageId)) { ours = true; break; }
+            if (!ours || !images.exists(imageId)) return null;
+            try { return images.read(imageId); } catch (java.io.IOException e) { return null; }
         });
     }
 

@@ -4,6 +4,7 @@ import fr.citizen.journal.server.JournalServer;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -14,7 +15,7 @@ public final class JournalApi {
     private JournalApi() { }
 
     /** Version du contrat (augmente si une signature change). */
-    public static int version() { return 2; }
+    public static int version() { return 3; }
 
     /**
      * Ouvre le journal chez le joueur : kiosque (companyId &lt; 0) ou redaction du journal donne.
@@ -32,4 +33,22 @@ public final class JournalApi {
     public static String action(long companyId, long articleId, String action, String byName, UUID by, boolean manager) {
         return JournalServer.webAction(companyId, articleId, action, byName, by, manager);
     }
+
+    /** Nouvel article en brouillon (version 3+). @return son identifiant */
+    public static long creer(long companyId, String companyName, String authorName, UUID author) {
+        return JournalServer.webCreate(companyId, companyName, authorName, author);
+    }
+
+    /** Modification d'un article (version 3+), voir JournalServer.webEdit. @return le message à afficher */
+    public static String modifier(long companyId, long articleId, String op, Map<String, String> args) {
+        return JournalServer.webEdit(companyId, articleId, op, args);
+    }
+
+    /** Image d'un bloc image (version 3+). @return le message à afficher */
+    public static String image(long companyId, long articleId, int index, byte[] data) {
+        return JournalServer.webImage(companyId, articleId, index, data);
+    }
+
+    /** PNG d'une image du journal (version 3+), null si elle n'est pas à lui. */
+    public static byte[] imageData(long companyId, String imageId) { return JournalServer.webImageData(companyId, imageId); }
 }
